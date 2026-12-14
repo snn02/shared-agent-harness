@@ -19,7 +19,7 @@ def sha256(path: Path) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Ingest one local DOCX, PDF or FB2 into an explicit directory")
+    parser = argparse.ArgumentParser(description="Ingest one local DOCX, PDF, FB2, EPUB or MOBI into an explicit directory")
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--document-id", required=True)
@@ -32,8 +32,8 @@ def main() -> int:
     if not source.is_file() or source.is_symlink():
         parser.error("--source must be an existing regular file")
     suffix = source.suffix.lower()
-    if suffix not in (".docx", ".pdf", ".fb2"):
-        parser.error("Supported formats: DOCX, PDF, FB2")
+    if suffix not in (".docx", ".pdf", ".fb2", ".epub", ".mobi"):
+        parser.error("Supported formats: DOCX, PDF, FB2, EPUB, MOBI")
     if args.finalize:
         prior = verify_document(output, args.document_id)
         if prior.get("sha256") != sha256(source):
@@ -53,6 +53,12 @@ def main() -> int:
     elif suffix == ".fb2":
         from extract_fb2 import extract_fb2
         extracted = extract_fb2(source)
+    elif suffix == ".epub":
+        from extract_epub import extract_epub
+        extracted = extract_epub(source)
+    elif suffix == ".mobi":
+        from extract_mobi import extract_mobi
+        extracted = extract_mobi(source, shutil.which("tesseract"), args.ocr_langs)
     else:
         from extract_pdf import extract_pdf
         extracted = extract_pdf(source, shutil.which("tesseract"), args.ocr_langs)

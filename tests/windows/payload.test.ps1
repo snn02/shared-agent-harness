@@ -17,6 +17,8 @@ $expected = @(
     'skills/document-ingest/scripts/document_store.py',
     'skills/document-ingest/scripts/extract_docx.py',
     'skills/document-ingest/scripts/extract_fb2.py',
+    'skills/document-ingest/scripts/extract_epub.py',
+    'skills/document-ingest/scripts/extract_mobi.py',
     'skills/document-ingest/scripts/extract_pdf.py',
     'skills/document-ingest/scripts/ingest.py',
     'skills/document-ingest/scripts/requirements.txt',

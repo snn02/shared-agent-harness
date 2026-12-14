@@ -10,3 +10,8 @@ charset-normalizer==3.5.2
 cryptography==50.0.2
 cffi==2.1.1
 pycparser==3.12
+mobi==0.4.1
+loguru==0.7.3
+standard-imghdr==3.13.0
+colorama==0.4.6; platform_system == "Windows"
+win32-setctime==1.2.1; platform_system == "Windows"

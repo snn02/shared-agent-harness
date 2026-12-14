@@ -65,6 +65,21 @@ class IngestCliTests(unittest.TestCase):
             self.assertEqual(self.run_cli("--source", source, "--output", output, "--document-id", "book", "--update").returncode, 0)
             self.assertIn("Original text", section.read_text(encoding="utf-8"))
 
+    def test_epub_cli_stores_original_metadata_and_spine_order(self):
+        from test_extract_epub import make_epub
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as root:
+            root = Path(root)
+            source = root / "example.epub"
+            make_epub(source)
+            output = root / "parsed"
+            run = self.run_cli("--source", source, "--output", output, "--document-id", "example")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["metadata"]["title"], ["Demo source"])
+            self.assertEqual(manifest["sections"][0]["locator"], "OEBPS/chapter2.xhtml")
+            self.assertEqual((output / "original.epub").read_bytes(), source.read_bytes())
+            self.assertEqual(manifest["status"], "partial")  # The image still needs a description.
+
 
 if __name__ == "__main__":
     unittest.main()

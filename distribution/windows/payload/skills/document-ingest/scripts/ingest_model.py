@@ -26,6 +26,7 @@ class ExtractedSource:
     figures: list[Figure]
     total_units: int
     warnings: list[str] = field(default_factory=list)
+    metadata: dict[str, list[str]] = field(default_factory=dict)
 
 
 def validate_coverage(extracted: ExtractedSource) -> list[str]:

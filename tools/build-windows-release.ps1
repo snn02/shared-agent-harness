@@ -35,6 +35,8 @@ $allowed = @(
     'payload/skills/document-ingest/scripts/document_store.py',
     'payload/skills/document-ingest/scripts/extract_docx.py',
     'payload/skills/document-ingest/scripts/extract_fb2.py',
+    'payload/skills/document-ingest/scripts/extract_epub.py',
+    'payload/skills/document-ingest/scripts/extract_mobi.py',
     'payload/skills/document-ingest/scripts/extract_pdf.py',
     'payload/skills/document-ingest/scripts/ingest.py',
     'payload/skills/document-ingest/scripts/requirements.txt',

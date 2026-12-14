@@ -178,7 +178,8 @@ def write_document(source: Path, document_id: str, extracted: ExtractedSource,
         manifest = {"schema": 1, "document_id": document_id, "sha256": source_hash,
                     "original": original, "status": "partial" if gaps or figure_rows else "complete",
                     "total_units": extracted.total_units, "sections": section_rows,
-                    "figures": figure_rows, "gaps": gaps, "changed_references": changed}
+                    "figures": figure_rows, "metadata": extracted.metadata,
+                    "gaps": gaps, "changed_references": changed}
         (stage / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         (stage / "index.md").write_text("\n".join(index).rstrip() + "\n", encoding="utf-8")
         for row in section_rows + figure_rows:
