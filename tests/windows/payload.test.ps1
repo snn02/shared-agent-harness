@@ -11,6 +11,8 @@ $expected = @(
     'memory/ideas/README.md',
     'memory/records/README.md',
     'rules/personal.md',
+    'rules/defaults.md',
+    'rules/lookup.md',
     'skills/memory-maintenance/SKILL.md',
     'skills/document-ingest/SKILL.md',
     'skills/document-ingest/scripts/ingest_model.py',
@@ -41,8 +43,34 @@ foreach ($item in Get-ChildItem -LiteralPath $payload -Recurse -Force) {
 $version = (Get-Content -LiteralPath (Join-Path $package 'version.txt') -Raw).Trim()
 if ($version -cnotmatch '^\d+\.\d+\.\d+$') { throw "Invalid package version: $version" }
 $rules = Get-Content -LiteralPath (Join-Path $payload 'AGENTS.md') -Raw -Encoding UTF8
-foreach ($term in @('knowledge/', 'memory/ideas', 'memory/records', 'approval')) {
+if ($rules -notmatch '(?m)^## По явному запросу владельца$') {
+    throw 'AGENTS.md lacks the agreed request heading'
+}
+foreach ($term in @('rules/defaults.md', 'rules/personal.md', 'rules/lookup.md', 'memory-maintenance/SKILL.md')) {
     if ($rules -notmatch $term) { throw "AGENTS.md lacks $term" }
+}
+if ($rules -match 'document-ingest') { throw 'AGENTS.md must not route directly to document-ingest' }
+if ($rules -notmatch [regex]::Escape('Поиск по общей базе знаний и памяти → `rules/lookup.md`')) {
+    throw 'AGENTS.md lacks the agreed lookup route'
+}
+if ($rules -notmatch [regex]::Escape('Управление общей памятью и профилями → `skills/memory-maintenance/SKILL.md`')) {
+    throw 'AGENTS.md lacks the agreed memory route'
+}
+if ($rules -notmatch [regex]::Escape('Пополнить общую базу из источника → `skills/source-to-knowledge/SKILL.md`')) {
+    throw 'AGENTS.md lacks the agreed source route'
+}
+$sourceSkill = Get-Content -LiteralPath (Join-Path $payload 'skills\source-to-knowledge\SKILL.md') -Raw -Encoding UTF8
+if ($sourceSkill -notmatch 'document-ingest') { throw 'Source skill lost its document-ingest route' }
+$defaults = Get-Content -LiteralPath (Join-Path $payload 'rules\defaults.md') -Raw -Encoding UTF8
+$lookup = Get-Content -LiteralPath (Join-Path $payload 'rules\lookup.md') -Raw -Encoding UTF8
+if ($defaults -notmatch 'Если контекста хватает, общую базу не просматривай' -or
+    $defaults -notmatch 'точный текст и путь' -or $defaults -notmatch 'history/' -or
+    $lookup -notmatch 'Чтение ничего не меняет' -or $lookup -notmatch 'knowledge/index.md' -or
+    $lookup -notmatch 'memory/ideas/' -or $lookup -notmatch 'history/') {
+    throw 'Task routing or memory safeguards are missing'
+}
+if ($rules -match 'Перед содержательным анализом' -or $rules.Length -gt 1200) {
+    throw 'AGENTS.md is not a short orchestrator'
 }
 $text = Get-ChildItem -LiteralPath $payload -File -Recurse | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }
 if (($text -join "`n") -match '(?i)C:\\Users\\|/Users/|BEGIN [A-Z ]*PRIVATE KEY|sk-proj-') {

@@ -597,6 +597,8 @@ try {
         'payload/memory/ideas/README.md',
         'payload/memory/records/README.md',
         'payload/rules/personal.md',
+        'payload/rules/defaults.md',
+        'payload/rules/lookup.md',
         'payload/skills/memory-maintenance/SKILL.md',
         'payload/skills/document-ingest/SKILL.md',
         'payload/skills/document-ingest/scripts/ingest_model.py',
