@@ -20,21 +20,21 @@ try {
     }
     $one = Join-Path $scratch 'first output'
     $two = Join-Path $scratch 'second output'
-    & $builder -SourceRoot $source -OutputDirectory $one -ExpectedVersion '0.7.0' | Out-Null
-    & $builder -SourceRoot $source -OutputDirectory $two -ExpectedVersion '0.7.0' | Out-Null
+    & $builder -SourceRoot $source -OutputDirectory $one -ExpectedVersion '0.8.0' | Out-Null
+    & $builder -SourceRoot $source -OutputDirectory $two -ExpectedVersion '0.8.0' | Out-Null
     $direct = Join-Path $scratch 'direct invocation'
-    $directOutput = & powershell.exe -NoProfile -File $builder -OutputDirectory $direct -ExpectedVersion '0.7.0' 2>&1
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $direct 'agent-harness-windows-v0.7.0.zip'))) {
+    $directOutput = & powershell.exe -NoProfile -File $builder -OutputDirectory $direct -ExpectedVersion '0.8.0' 2>&1
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $direct 'agent-harness-windows-v0.8.0.zip'))) {
         throw "Direct builder invocation failed: $($directOutput -join ' ')"
     }
-    $zip1 = Join-Path $one 'agent-harness-windows-v0.7.0.zip'
+    $zip1 = Join-Path $one 'agent-harness-windows-v0.8.0.zip'
     if (-not (Test-Path -LiteralPath $zip1 -PathType Leaf)) { throw 'Versioned ZIP is missing' }
     $manifest1 = Get-Content -LiteralPath (Join-Path $one 'manifest.json') -Raw -Encoding UTF8
     $manifest2 = Get-Content -LiteralPath (Join-Path $two 'manifest.json') -Raw -Encoding UTF8
     if ($manifest1 -cne $manifest2) { throw 'Manifest is not reproducible' }
     $manifest = $manifest1 | ConvertFrom-Json
-    if ($manifest.version -cne '0.7.0' -or $manifest.files.Count -ne 30) { throw 'Manifest version or file count is wrong' }
-    if (-not (Test-Path -LiteralPath (Join-Path $one 'agent-harness-windows-v0.7.0.sha256'))) { throw 'ZIP checksum is missing' }
+    if ($manifest.version -cne '0.8.0' -or $manifest.files.Count -ne 30) { throw 'Manifest version or file count is wrong' }
+    if (-not (Test-Path -LiteralPath (Join-Path $one 'agent-harness-windows-v0.8.0.sha256'))) { throw 'ZIP checksum is missing' }
 
     $extract = Join-Path $scratch 'unpacked archive'
     Expand-Archive -LiteralPath $zip1 -DestinationPath $extract

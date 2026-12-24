@@ -63,13 +63,14 @@ $sourceSkill = Get-Content -LiteralPath (Join-Path $payload 'skills\source-to-kn
 if ($sourceSkill -notmatch 'document-ingest') { throw 'Source skill lost its document-ingest route' }
 $defaults = Get-Content -LiteralPath (Join-Path $payload 'rules\defaults.md') -Raw -Encoding UTF8
 $lookup = Get-Content -LiteralPath (Join-Path $payload 'rules\lookup.md') -Raw -Encoding UTF8
-if ($defaults -notmatch [regex]::Escape('Перед чтением больших документов, каталогов и результатов инструментов определи их структуру и отбирай относящиеся к задаче данные. Ограничивай объём вывода до передачи в контекст. Сохраняй полноту проверки там, где она необходима.') -or
-    $defaults -notmatch [regex]::Escape('Не загружай повторно уже прочитанное без признаков изменений или утраты контекста.')) {
+if ($defaults -notmatch 'В больших документах, каталогах и выводе инструментов сначала определи структуру' -or
+    $defaults -notmatch 'Перечитывай только при признаках изменений или утраты контекста') {
     throw 'Defaults lack the agreed context-efficiency rules'
 }
-if ($defaults -notmatch 'Если контекста хватает, общую базу не просматривай' -or
-    $defaults -notmatch 'точный текст и путь' -or $defaults -notmatch 'history/' -or
-    $lookup -notmatch 'Чтение ничего не меняет' -or $lookup -notmatch 'knowledge/index.md' -or
+if ($defaults -notmatch 'Без запроса на поиск бери' -or
+    $defaults -notmatch 'точного текста и пути' -or $defaults -notmatch 'history/' -or
+    $defaults -notmatch 'Не выдавай предложения за решения' -or
+    $lookup -notmatch 'Поиск ничего не меняет' -or $lookup -notmatch 'knowledge/index.md' -or
     $lookup -notmatch 'memory/ideas/' -or $lookup -notmatch 'history/') {
     throw 'Task routing or memory safeguards are missing'
 }
