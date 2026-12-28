@@ -22,8 +22,23 @@ def _legacy_html(path: Path, unpacked: Path) -> ExtractedSource:
     relative = path.relative_to(unpacked).as_posix()
     locator = f"mobi:generated/{relative}"
     raw = path.read_bytes()
-    title, markdown, image_refs = parse_html(raw, locator, warnings)
     html_root = html.fromstring(raw, parser=html.HTMLParser(encoding="utf-8", no_network=True))
+    figures = []
+    seen = {}
+
+    def resolve_image(href, alt):
+        url = urlsplit(href)
+        if url.scheme or url.netloc or href.startswith("/"):
+            warnings.append(f"Remote MOBI image is not stored: {href}")
+            return None, ""
+        image = (path.parent / unquote(url.path)).resolve()
+        if not image.is_relative_to(unpacked.resolve()) or not image.is_file() or image.is_symlink():
+            warnings.append(f"Unresolved MOBI image at {relative}: {href}")
+            return None, ""
+        address = f"{locator} -> {image.relative_to(unpacked).as_posix()}"
+        return _read_image(image.read_bytes(), address, alt, figures, seen, warnings), address
+
+    title, markdown = parse_html(raw, locator, warnings, resolve_image)
     html_titles = [" ".join("".join(node.itertext()).split()) for node in html_root.xpath("//head/title")]
     metadata = {"title": html_titles[:1] or [title]} if title else {}
     for opf in path.parent.glob("*.opf"):
@@ -34,19 +49,6 @@ def _legacy_html(path: Path, unpacked: Path) -> ExtractedSource:
             break
         except Exception:
             warnings.append(f"Invalid MOBI metadata: {opf.name}")
-    figures = []
-    seen = set()
-    for href, caption in image_refs:
-        url = urlsplit(href)
-        if url.scheme or url.netloc or href.startswith("/"):
-            warnings.append(f"Remote MOBI image is not stored: {href}")
-            continue
-        image = (path.parent / unquote(url.path)).resolve()
-        if not image.is_relative_to(unpacked.resolve()) or not image.is_file() or image.is_symlink():
-            warnings.append(f"Unresolved MOBI image at {relative}: {href}")
-            continue
-        _read_image(image.read_bytes(), f"{locator} -> {image.relative_to(unpacked).as_posix()}",
-                    caption, figures, seen, warnings)
     for image in path.parent.rglob("*"):
         if not image.is_file() or image.suffix.lower() not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"):
             continue

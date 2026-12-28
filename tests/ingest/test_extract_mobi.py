@@ -40,6 +40,8 @@ class MobiTests(unittest.TestCase):
             self.assertEqual(result.metadata["title"], ["Legacy"])
             self.assertEqual(len(result.figures), 2)
             self.assertEqual(result.figures[0].caption, "Blue square")
+            self.assertIn("../images/figure-0001.png)", result.sections[0].markdown)
+            self.assertNotIn("../images/figure-0002.png)", result.sections[0].markdown)
 
     def test_encrypted_mobi_has_clear_error(self):
         from extract_mobi import extract_mobi

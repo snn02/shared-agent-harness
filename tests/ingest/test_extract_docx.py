@@ -44,6 +44,13 @@ class DocxTests(unittest.TestCase):
             doc.save(path)
             result = extract_docx(path)
             self.assertEqual(len(result.figures), 1)
+            self.assertEqual(result.sections[0].markdown.count("../images/figure-0001.png)"), 2)
+            doc.add_paragraph("Before").add_run().add_picture(str(image))
+            doc.paragraphs[-1].add_run("After")
+            doc.save(path)
+            text = extract_docx(path).sections[0].markdown
+            self.assertLess(text.index("Before"), text.rindex(".png.md)"))
+            self.assertLess(text.rindex(".png.md)"), text.index("After"))
             self.assertFalse(any("Unresolved image" in warning for warning in result.warnings))
 
 

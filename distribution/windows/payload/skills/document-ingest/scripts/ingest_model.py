@@ -18,6 +18,14 @@ class Figure:
     locator: str
     png: bytes
     caption: str = ""
+    references: list[dict] = field(default_factory=list)
+
+    def link(self, source: str, *, alt="", caption="", **details) -> str:
+        """One stored PNG can have many independent placements."""
+        anchor = f"{self.id}-ref-{len(self.references)+1:04}"
+        self.references.append(dict(anchor=anchor, source=source, alt=alt, caption=caption, **details))
+        path = f"../images/{self.id}.png"
+        return f'<a id="{anchor}"></a>![{self.id}]({path}) [Описание]({path}.md)'
 
 
 @dataclass

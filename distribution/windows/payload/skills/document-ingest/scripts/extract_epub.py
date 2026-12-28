@@ -65,7 +65,8 @@ def _render(node, lines: list[str], warnings: list[str], locator: str) -> None:
     if tag in ("head", "script", "style"):
         return
     if tag in ("math", "svg", "audio", "video", "iframe", "object"):
-        warnings.append(f"Unsupported {tag} at {locator}")
+        if tag != "svg":
+            warnings.append(f"Unsupported {tag} at {locator}")
         if tag in ("math", "svg") and _plain(node):
             lines.append(_plain(node))
         return
@@ -91,9 +92,8 @@ def _render(node, lines: list[str], warnings: list[str], locator: str) -> None:
                     lines.append("| " + " | ".join(cells) + " |")
         return
     if tag == "img":
-        alt = node.get("alt", "").strip()
-        if alt:
-            lines.append(f"[Image: {alt}]")
+        if node.text:
+            lines.append(node.text)
         return
     if node.text and node.text.strip():
         lines.append(" ".join(node.text.split()))
@@ -103,7 +103,7 @@ def _render(node, lines: list[str], warnings: list[str], locator: str) -> None:
             lines.append(" ".join(child.tail.split()))
 
 
-def parse_html(data: bytes, locator: str, warnings: list[str]) -> tuple[str, str, list[tuple[str, str]]]:
+def parse_html(data: bytes, locator: str, warnings: list[str], resolve_image) -> tuple[str, str]:
     try:
         parser = html.HTMLParser(encoding="utf-8", no_network=True, recover=True)
         root = html.fromstring(data, parser=parser)
@@ -114,29 +114,45 @@ def parse_html(data: bytes, locator: str, warnings: list[str]) -> tuple[str, str
     headings = [e for e in body.iter() if _name(e.tag).lower() in ("h1", "h2", "h3") and _plain(e)]
     titles = root.xpath("//head/title")
     title = _plain(headings[0]) if headings else (_plain(titles[0]) if titles else locator)
-    images = [(e.get("src", ""), e.get("alt", "").strip()) for e in body.iter()
-              if _name(e.tag).lower() == "img"]
+    # Insert into the DOM before flattening paragraphs, headings and cells.
+    for _ in body.iter("svg"):
+        warnings.append(f"Unsupported svg at {locator}")
+    for node in body.iter("img", "image"):
+        svg_image = node.tag == "image"
+        if svg_image and next(node.iterancestors("svg"), None) is None:
+            continue
+        if any(_name(parent.tag) in ("script", "style", "object", "iframe", "audio", "video")
+               for parent in node.iterancestors()):
+            continue
+        alt = node.get("alt", "").strip()
+        frame = next(node.iterancestors("figure"), None)
+        caption = frame.find("figcaption") if frame is not None else None
+        label = _plain(caption) if caption is not None else ""
+        href = (node.get("xlink:href") or node.get("href", "")) if svg_image else node.get("src", "")
+        figure, address = resolve_image(href, alt)
+        node.text = figure.link(address, alt=alt, caption=label) if figure else alt
     lines: list[str] = []
     _render(body, lines, warnings, locator)
-    return title, "\n\n".join(lines), images
+    return title, "\n\n".join(lines)
 
 
 def _read_image(raw: bytes, locator: str, caption: str, figures: list[Figure],
-                seen: set[str], warnings: list[str]) -> None:
+                seen: dict[str, Figure], warnings: list[str]) -> Figure | None:
     if len(raw) > MAX_IMAGE:
         warnings.append(f"Image exceeds size limit at {locator}")
         return
     digest = hashlib.sha256(raw).hexdigest()
     if digest in seen:
-        return
+        return seen[digest]
     try:
         buffer = io.BytesIO()
         with Image.open(io.BytesIO(raw)) as image:
             if image.width * image.height > 40_000_000:
                 raise ValueError("Image has too many pixels")
             image.convert("RGB").save(buffer, "PNG")
-        seen.add(digest)
-        figures.append(Figure(f"figure-{len(figures)+1:04}", locator, buffer.getvalue(), caption))
+        seen[digest] = Figure(f"figure-{len(figures)+1:04}", locator, buffer.getvalue(), caption)
+        figures.append(seen[digest])
+        return seen[digest]
     except (OSError, ValueError, Image.DecompressionBombError):
         warnings.append(f"Unsupported image at {locator}")
 
@@ -200,7 +216,7 @@ def _extract_epub(path: Path) -> ExtractedSource:
             raise ValueError("EPUB spine is empty")
         sections: list[Section] = []
         figures: list[Figure] = []
-        seen_images: set[str] = set()
+        seen_images: dict[str, Figure] = {}
         used = set()
         def add_content(identifier: str, extra: bool = False) -> None:
             if identifier not in manifest:
@@ -217,18 +233,19 @@ def _extract_epub(path: Path) -> ExtractedSource:
             raw = archive.read(resource)
             if b"\xef\xbf\xbd" in raw:
                 warnings.append(f"Possible replacement characters at {resource}")
-            title, markdown, image_refs = parse_html(raw, resource, warnings)
-            sections.append(Section(f"section-{len(sections)+1:04}", title, resource,
-                                    markdown, "epub"))
-            for href, caption in image_refs:
+            def resolve_image(href, alt):
                 target = _path(resource, href)
                 if target is None or target not in names:
                     warnings.append(f"Unresolved image at {resource}: {href}")
-                elif target in encrypted:
+                    return None, ""
+                if target in encrypted:
                     raise ValueError(f"Encrypted EPUB image is unsupported: {target}")
-                else:
-                    _read_image(archive.read(target), f"{resource} -> {target}", caption,
-                                figures, seen_images, warnings)
+                address = f"{resource} -> {target}"
+                return _read_image(archive.read(target), address, alt, figures, seen_images, warnings), address
+
+            title, markdown = parse_html(raw, resource, warnings, resolve_image)
+            sections.append(Section(f"section-{len(sections)+1:04}", title, resource,
+                                    markdown, "epub"))
             used.add(identifier)
         for identifier in reading_order:
             add_content(identifier)

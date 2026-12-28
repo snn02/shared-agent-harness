@@ -51,22 +51,34 @@ def extract_fb2(path: Path) -> ExtractedSource:
     sections: list[Section] = []
     figures: list[Figure] = []
     warnings: list[str] = []
-    seen: set[str] = set()
+    seen: dict[str, Figure] = {}
 
-    def add_image(element, locator: str) -> None:
+    def add_image(element, locator: str) -> str:
         href = element.get("{http://www.w3.org/1999/xlink}href", "").lstrip("#")
         if href not in images:
             warnings.append(f"Unresolved image at {locator}: {href}")
-            return
+            return ""
         raw = images[href]
         digest = hashlib.sha256(raw).hexdigest()
-        if digest in seen:
-            return
-        seen.add(digest)
-        buffer = io.BytesIO()
-        with Image.open(io.BytesIO(raw)) as image:
-            image.convert("RGB").save(buffer, "PNG")
-        figures.append(Figure(f"figure-{len(figures)+1:04}", locator, buffer.getvalue()))
+        if digest not in seen:
+            buffer = io.BytesIO()
+            with Image.open(io.BytesIO(raw)) as image:
+                image.convert("RGB").save(buffer, "PNG")
+            seen[digest] = Figure(f"figure-{len(figures)+1:04}", locator, buffer.getvalue())
+            figures.append(seen[digest])
+        return seen[digest].link(f"{locator} -> #{href}", alt=element.get("alt", ""),
+                                 caption=element.get("title", ""))
+
+    def render(node, locator):
+        def parts(element):
+            if _name(element) == "image":
+                yield add_image(element, locator)
+                return
+            yield element.text or ""
+            for child in element:
+                yield from parts(child)
+                yield child.tail or ""
+        return " ".join("".join(parts(node)).split())
 
     def visit(section, path_parts: list[str]) -> None:
         identifier = section.get("id") or f"section-{len(sections)+1}"
@@ -77,23 +89,20 @@ def extract_fb2(path: Path) -> ExtractedSource:
             kind = _name(child)
             if kind == "section":
                 continue
-            for descendant in child.iter():
-                if _name(descendant) == "image":
-                    add_image(descendant, locator)
             if kind == "empty-line":
                 lines.append("")
             elif kind == "title":
-                lines.append("# " + _text(child))
+                lines.append("# " + render(child, locator))
             elif kind in ("p", "subtitle", "epigraph", "poem", "cite"):
-                lines.append(_text(child))
+                lines.append(render(child, locator))
             elif kind == "table":
                 for row in child:
                     if _name(row) == "tr":
-                        lines.append("| " + " | ".join(_text(cell).replace("|", "\\|") for cell in row) + " |")
+                        lines.append("| " + " | ".join(render(cell, locator).replace("|", "\\|") for cell in row) + " |")
             elif kind == "image":
-                pass
+                lines.append(add_image(child, locator))
             else:
-                value = _text(child)
+                value = render(child, locator)
                 if value:
                     lines.append(value)
                 warnings.append(f"FB2 element requires review at {locator}: {kind}")
@@ -103,6 +112,7 @@ def extract_fb2(path: Path) -> ExtractedSource:
             if _name(child) == "section":
                 visit(child, path_parts + [identifier])
 
+    covers = []
     for description in root:
         if _name(description) != "description":
             continue
@@ -112,13 +122,12 @@ def extract_fb2(path: Path) -> ExtractedSource:
             metadata = []
             for field in info:
                 if _name(field) == "coverpage":
-                    for element in field.iter():
-                        if _name(element) == "image":
-                            add_image(element, "metadata/coverpage")
+                    cover = render(field, "metadata/coverpage")
+                    if cover:
+                        covers.append(cover)
                 if _name(field) == "annotation":
-                    for paragraph in field.iter():
-                        if _name(paragraph) == "p" and _text(paragraph):
-                            metadata.append(_text(paragraph))
+                    for item in field:
+                        metadata.append(render(item, "metadata/annotation"))
             if metadata:
                 sections.append(Section("metadata-annotation", "Annotation", "metadata/annotation",
                                         "\n\n".join(metadata), "fb2"))
@@ -135,18 +144,18 @@ def extract_fb2(path: Path) -> ExtractedSource:
             if kind == "empty-line":
                 intro.append("")
             else:
-                value = _text(child)
+                value = render(child, "/".join(prefix) + "/intro")
                 if value:
                     intro.append(value)
-                for descendant in child.iter():
-                    if _name(descendant) == "image":
-                        add_image(descendant, "/".join(prefix) + "/intro")
         if any(part.strip() for part in intro):
             sections.append(Section(f"body-intro-{body_no:04}", "Body introduction",
                                     "/".join(prefix) + "/intro", "\n\n".join(intro), "fb2"))
         for child in body:
             if _name(child) == "section":
                 visit(child, prefix)
+    if covers:
+        # Keep existing chapter IDs when adding an address for the cover.
+        sections.insert(0, Section("metadata-cover", "Cover", "metadata/coverpage", "\n\n".join(covers), "fb2"))
     if not sections:
         warnings.append("No FB2 sections found")
     return ExtractedSource(sections, figures, len(sections), warnings)

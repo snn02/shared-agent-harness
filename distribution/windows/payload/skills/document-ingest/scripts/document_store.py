@@ -63,15 +63,81 @@ def verify_document(output_dir: Path, expected_id: str | None = None) -> dict:
     return manifest
 
 
+_LINK = re.compile(r'<a id="([a-z0-9._-]+-ref-\d+)"></a>!\[[^]]+\]\([^)]+\) \[Описание\]\([^)]+\)')
+_CAPTION = re.compile(r"^(?:рис(?:унок)?|иллюстрация|схема|диаграмма|фото|fig(?:ure)?|chart)\.?\s*\d", re.I)
+
+
+def _placements(extracted):
+    """Index the final Markdown, after splitting chapters and trimming whitespace."""
+    pending = {ref["anchor"]: (fig.id, ref) for fig in extracted.figures for ref in fig.references}
+    result = {fig.id: [] for fig in extracted.figures}
+    for section in extracted.sections:
+        text = section.markdown.rstrip()
+        matches = list(_LINK.finditer(text))
+        if not matches:
+            continue
+        chunks = []
+        end = 0
+        for match in matches:
+            chunks.append(text[end:match.start()])
+            end = match.end()
+        chunks.append(text[end:])
+        # Skip adjacent illustrations when looking for the closest real text.
+        following = [""] * len(matches)
+        after = ""
+        for i in reversed(range(len(matches))):
+            after = chunks[i+1].strip() or after
+            following[i] = after[:400]
+        line = paragraph = 1
+        before = ""
+        for i, match in enumerate(matches):
+            line += chunks[i].count("\n")
+            paragraph += len(re.findall(r"\n[ \t]*\n+", chunks[i]))
+            before = (chunks[i].strip() or before)[-400:]
+            after = following[i]
+            key = match[1]
+            if key not in pending:
+                raise ValueError(f"Unknown or duplicate image anchor: {key}")
+            figure_id, ref = pending.pop(key)
+            hit = dict(ref, section_id=section.id, locator=section.locator,
+                       path=f"sections/{section.id}.md", line=line, paragraph=paragraph,
+                       offset=match.start(), before=before, after=after)
+            if hit["caption"]:
+                hit["caption_source"] = "markup"
+            else:
+                for side, candidate in (("after", after.partition("\n")[0]),
+                                        ("before", before.rpartition("\n")[2])):
+                    if _CAPTION.match(candidate):
+                        hit.update(caption=candidate, caption_source=side)
+                        break
+            result[figure_id].append(hit)
+    if pending:
+        raise ValueError(f"Missing image anchor: {next(iter(pending))}")
+    return result
+
+
 def finalize_document(output_dir: Path, expected_id: str | None = None) -> str:
     """Reconcile manifest status after a human/agent reviews image descriptions."""
     output_dir = Path(output_dir).absolute()
     manifest = verify_document(output_dir, expected_id)
+    sections = {s["id"]: s["path"] for s in manifest["sections"]}
+    texts = {}
     pending = []
     for row in manifest.get("figures", []):
+        for hit in row.get("occurrences", []):
+            path = sections.get(hit["section_id"])
+            if not path or path != hit["path"]:
+                raise ValueError(f"Invalid image reference: {hit['anchor']}")
+            if path not in texts:
+                texts[path] = (output_dir / path).read_text(encoding="utf-8")
+            link = _LINK.match(texts[path], hit["offset"])
+            if (not link or link[1] != hit["anchor"] or f"(../{row['path']})" not in link[0]
+                    or f"(../{row['description']})" not in link[0]):
+                raise ValueError(f"Broken image reference: {hit['anchor']}")
         content = (output_dir / row["description"]).read_text(encoding="utf-8")
         first = content.splitlines()[0].strip() if content.splitlines() else ""
-        if first not in ("Status: described", "Status: decorative"):
+        description = re.search(r"(?m)^Description:\s*(\S.*)", content)
+        if first != "Status: decorative" and (first != "Status: described" or not description):
             pending.append(row["id"])
     manifest["status"] = "partial" if manifest.get("gaps") or pending else "complete"
     marker = output_dir / "manifest.json"
@@ -97,6 +163,7 @@ def write_document(source: Path, document_id: str, extracted: ExtractedSource,
         raise ValueError("Output must be a directory")
     previous = None
     prior_descriptions: dict[str, str] = {}
+    prior_by_id = {}
     prior_sections: dict[str, tuple[str, str]] = {}
     if output_dir.exists() and any(output_dir.iterdir()):
         marker = output_dir / "manifest.json"
@@ -111,7 +178,9 @@ def write_document(source: Path, document_id: str, extracted: ExtractedSource,
             description = output_dir / row["description"]
             if not description.is_file() or description.is_symlink():
                 raise ValueError("Existing image description is missing or linked")
-            prior_descriptions[row["sha256"]] = description.read_text(encoding="utf-8")
+            note = description.read_text(encoding="utf-8")
+            prior_by_id[row["id"], row["sha256"]] = note
+            prior_descriptions[row["sha256"]] = note
         for row in previous.get("sections", []):
             old = output_dir / row["path"]
             if not old.is_file() or old.is_symlink():
@@ -147,23 +216,40 @@ def write_document(source: Path, document_id: str, extracted: ExtractedSource,
             section_rows.append({"id": section.id, "title": section.title, "locator": section.locator,
                                  "method": section.method, "path": rel})
         index.extend(["", "## Images", ""])
+        placements = _placements(extracted)
         figure_rows = []
         for figure in extracted.figures:
             rel = f"images/{figure.id}.png"
             (stage / rel).write_bytes(figure.png)
             image_hash = hashlib.sha256(figure.png).hexdigest()
-            description = f"Status: requires-description\nLocator: {figure.locator}\nCaption: {figure.caption}\nDescription:\n"
+            hits = placements[figure.id]
+            first_caption = hits[0]["caption"] if hits else ""
+            caption = " ".join((first_caption or figure.caption).split())
+            description = f"Status: requires-description\nLocator: {figure.locator}\nCaption: {caption}\nDescription:\n"
             if image_hash in prior_descriptions:
-                description = prior_descriptions[image_hash]
+                description = prior_by_id.get((figure.id, image_hash), prior_descriptions[image_hash])
                 locator_line = f"Locator: {figure.locator}"
                 if re.search(r"(?m)^Locator:.*$", description):
                     description = re.sub(r"(?m)^Locator:.*$", lambda _: locator_line, description, count=1)
                 else:
-                    description = locator_line + "\n" + description
+                    first, _, rest = description.partition("\n")
+                    description = f"{first}\n{locator_line}\n{rest}"
+            # Replace only the generated line. Preserve hand-written captions and descriptions.
+            links = [f"[{hit['section_id']}:{hit['line']}](../{hit['path']}#{hit['anchor']})"
+                     for hit in hits]
+            context = "Occurrences: " + (" · ".join(links) or "resource outside text")
+            header, marker, body = description.partition("\nDescription:")
+            header = re.sub(r"(?m)^Occurrences: .*\n?", "", header).rstrip()
+            if caption and header.endswith("\nCaption:"):
+                header += " " + caption
+            description = f"{header}\n{context}{marker}{body}"
             (stage / (rel + ".md")).write_text(description, encoding="utf-8")
             index.append(f"- [{figure.id}]({rel}) · [description]({rel}.md) — {figure.locator}")
+            for hit in hits:
+                index.append(f"  - [{hit['section_id']}, абзац {hit['paragraph']}]({hit['path']}#{hit['anchor']})")
             figure_rows.append({"id": figure.id, "locator": figure.locator, "path": rel,
-                                "description": rel + ".md", "sha256": image_hash})
+                                "description": rel + ".md", "sha256": image_hash,
+                                "occurrences": hits})
         gaps = validate_coverage(extracted)
         changed = []
         if previous:
@@ -171,8 +257,11 @@ def write_document(source: Path, document_id: str, extracted: ExtractedSource,
                        for row in section_rows}
             changed = sorted(identifier for identifier in set(prior_sections) | set(current)
                              if prior_sections.get(identifier) != current.get(identifier))
-            old_figures = {row["id"]: (row["locator"], row["sha256"]) for row in previous.get("figures", [])}
-            new_figures = {row["id"]: (row["locator"], row["sha256"]) for row in figure_rows}
+            def signatures(rows):
+                return {row["id"]: (row["locator"], row["sha256"], row.get("occurrences")) for row in rows}
+
+            old_figures = signatures(previous.get("figures", []))
+            new_figures = signatures(figure_rows)
             changed.extend("image:" + identifier for identifier in sorted(set(old_figures) | set(new_figures))
                            if old_figures.get(identifier) != new_figures.get(identifier))
         manifest = {"schema": 1, "document_id": document_id, "sha256": source_hash,

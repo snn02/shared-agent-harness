@@ -14,6 +14,32 @@ SCRATCH.mkdir(parents=True, exist_ok=True)
 
 
 class PdfTests(unittest.TestCase):
+    def test_two_rasters_are_anchored_between_text_lines(self):
+        import io
+        from PIL import Image
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as root:
+            path = Path(root) / "images.pdf"
+            doc = pymupdf.open()
+            page = doc.new_page()
+            for y, color in [(110, "red"), (290, "blue")]:
+                picture = io.BytesIO()
+                Image.new("RGB", (30, 30), color).save(picture, "PNG")
+                page.insert_image((72, y, 132, y + 60), stream=picture.getvalue())
+            for y, word in [(70, "Before"), (220, "Middle"), (400, "After")]:
+                page.insert_text((72, y), word)
+            page.set_cropbox(pymupdf.Rect(40, 30, 500, 600))
+            doc.save(path)
+            doc.close()
+            result = extract_pdf(path)
+            self.assertEqual(len(result.figures), 3)
+            text = result.sections[0].markdown
+            positions = [text.index(t) for t in ("Before", "image-0001.png)", "Middle", "image-0002.png)", "After")]
+            self.assertEqual(positions, sorted(positions))
+            for figure, rgb in zip(result.figures[1:], [(255, 0, 0), (0, 0, 255)]):
+                with Image.open(io.BytesIO(figure.png)) as crop:
+                    self.assertEqual(crop.getpixel((8, 8)), rgb)
+                self.assertEqual(figure.references[0]["placement"], "geometry")
+
     def test_page_locators_and_vector_warning(self):
         with tempfile.TemporaryDirectory(dir=SCRATCH) as root:
             path = Path(root) / "sample.pdf"

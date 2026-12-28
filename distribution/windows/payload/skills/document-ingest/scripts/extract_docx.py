@@ -6,7 +6,6 @@ from pathlib import Path
 
 from docx import Document
 from docx.oxml.ns import qn
-from docx.table import Table
 from docx.text.paragraph import Paragraph
 from PIL import Image
 
@@ -19,7 +18,7 @@ def extract_docx(path: Path) -> ExtractedSource:
     sections: list[Section] = []
     figures: list[Figure] = []
     warnings: list[str] = []
-    seen_images: set[str] = set()
+    seen_images: dict[str, Figure] = {}
     lines: list[str] = []
     title = "Document"
     locator = "body"
@@ -32,44 +31,56 @@ def extract_docx(path: Path) -> ExtractedSource:
                                     "\n\n".join(lines), "docx"))
             lines = []
 
-    def scan_images(element, place: str) -> None:
-        for blip in element.iter(qn("a:blip")):
-            rel = blip.get(qn("r:embed"))
-            if not rel or rel not in document.part.related_parts:
-                warnings.append(f"Unresolved image at {place}")
-                continue
-            data = document.part.related_parts[rel].blob
-            digest = hashlib.sha256(data).hexdigest()
-            if digest in seen_images:
-                continue
-            seen_images.add(digest)
+    def image_link(blip, place: str) -> str:
+        rel = blip.get(qn("r:embed"))
+        if not rel or rel not in document.part.related_parts:
+            warnings.append(f"Unresolved image at {place}")
+            return ""
+        data = document.part.related_parts[rel].blob
+        digest = hashlib.sha256(data).hexdigest()
+        if digest not in seen_images:
             try:
                 buffer = io.BytesIO()
                 with Image.open(io.BytesIO(data)) as image:
                     image.convert("RGB").save(buffer, format="PNG")
-                figures.append(Figure(f"figure-{len(figures)+1:04}", place, buffer.getvalue()))
-            except Exception:
+            except (OSError, ValueError, Image.DecompressionBombError):
                 warnings.append(f"Unsupported image at {place}")
+                return ""
+            seen_images[digest] = Figure(f"figure-{len(figures)+1:04}", place, buffer.getvalue())
+            figures.append(seen_images[digest])
+        return seen_images[digest].link(place)
 
-    def walk_table(table: Table, depth: int = 0) -> None:
+    def paragraph_text(element, place):
+        # Visit run children in order, even when a drawing splits a single run.
+        parts = []
+        for node in element.iter():
+            if node.tag == qn("a:blip"):
+                parts.append(image_link(node, place))
+            elif node.tag == qn("w:t"):
+                parts.append(node.text or "")
+            elif node.tag == qn("w:tab"):
+                parts.append("\t")
+            elif node.tag in (qn("w:br"), qn("w:cr")):
+                parts.append("\n")
+        return "".join(parts).strip()
+
+    def table_rows(table, place, depth=0):
         if depth > 10:
-            warnings.append(f"Nested table exceeds depth 10 at block {block_no}")
+            warnings.append(f"Nested table exceeds depth 10 at {place}")
             return
-        for row in table.rows:
+        # Physical XML cells avoid double-counting merged cells.
+        for r, row in enumerate(table.findall(qn("w:tr")), 1):
             cells = []
-            for cell in row.cells:
+            for c, cell in enumerate(row.findall(qn("w:tc")), 1):
+                address = f"{place}, row {r}, cell {c}"
                 parts = []
-                for child in cell._tc.iterchildren():
+                for i, child in enumerate(cell, 1):
                     if child.tag == qn("w:p"):
-                        value = Paragraph(child, cell).text.strip()
-                        if value:
-                            parts.append(value)
+                        parts.append(paragraph_text(child, f"{address}, item {i}"))
                     elif child.tag == qn("w:tbl"):
-                        nested = Table(child, cell)
-                        nested_rows = [" / ".join(c.text for c in r.cells) for r in nested.rows]
-                        parts.append("; ".join(nested_rows))
-                cells.append(" ".join(parts).replace("|", "\\|"))
-            lines.append("| " + " | ".join(cells) + " |")
+                        parts.extend(table_rows(child, f"{address}, table {i}", depth+1))
+                cells.append(" ".join(filter(None, parts)).replace("|", "\\|"))
+            yield "| " + " | ".join(cells) + " |"
 
     for child in document.element.body.iterchildren():
         if child.tag not in (qn("w:p"), qn("w:tbl")):
@@ -78,8 +89,7 @@ def extract_docx(path: Path) -> ExtractedSource:
             continue
         block_no += 1
         if child.tag == qn("w:tbl"):
-            walk_table(Table(child, document))
-            scan_images(child, f"{locator}, table block {block_no}")
+            lines.extend(table_rows(child, f"{locator}, table block {block_no}"))
             continue
         paragraph = Paragraph(child, document)
         style = paragraph.style.name or ""
@@ -92,10 +102,9 @@ def extract_docx(path: Path) -> ExtractedSource:
             headings = headings[:max(0, level - 1)] + [paragraph.text.strip()]
             title = paragraph.text.strip() or f"Heading at block {block_no}"
             locator = " / ".join(headings) + f" (block {block_no})"
-        text = paragraph.text.strip()
+        text = paragraph_text(child, f"{locator}, block {block_no}")
         if text:
             lines.append(("#" * min(6, len(headings)) + " " if style.startswith("Heading ") else "") + text)
-        scan_images(child, f"{locator}, block {block_no}")
         for marker in ("footnoteReference", "endnoteReference", "oMath", "object", "altChunk"):
             if any(e.tag == qn(f"w:{marker}") for e in child.iter()):
                 warnings.append(f"Unsupported {marker} at block {block_no}")

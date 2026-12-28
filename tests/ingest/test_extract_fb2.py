@@ -52,6 +52,37 @@ class Fb2Tests(unittest.TestCase):
             result = extract_fb2(path)
             self.assertEqual(len(result.figures), 1)
             self.assertEqual(result.figures[0].locator, "main/a")
+            from document_store import write_document, finalize_document
+            import json
+            path.write_text(path.read_text().replace('</body>', '<section id="b"><image xlink:href="#img"/>'
+                                                      '<p>Fig. 2. Repeat</p></section></body>'))
+            output = Path(root) / "out"
+            write_document(path, "example", extract_fb2(path), output, False)
+            manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(manifest["figures"]), 1)
+            first, second = manifest["figures"][0]["occurrences"]
+            self.assertEqual(first["before"], "Before")
+            self.assertEqual(first["after"], "after")
+            self.assertEqual(second["caption"], "Fig. 2. Repeat")
+            self.assertNotEqual(first["section_id"], second["section_id"])
+            for hit in (first, second):
+                text = (output / hit["path"]).read_text(encoding="utf-8")
+                self.assertIn(hit["anchor"], text[hit["offset"]:][:80])
+                self.assertIn("../images/figure-0001.png.md)", text)
+            note = output / manifest["figures"][0]["description"]
+            note.write_text("Status: described\nDescription:\n")
+            self.assertEqual(finalize_document(output), "partial")
+            note.write_text("Status: described\nDescription: Blue square\n")
+            self.assertEqual(finalize_document(output), "complete")
+            path.write_text(path.read_text().replace("Before", "Changed"))
+            write_document(path, "example", extract_fb2(path), output, True)
+            self.assertIn("Blue square", note.read_text(encoding="utf-8"))
+            self.assertEqual(note.read_text(encoding="utf-8").count("Occurrences:"), 1)
+            (output / first["path"]).write_text("Lost link")
+            with self.assertRaisesRegex(ValueError, "Broken image reference"):
+                finalize_document(output)
+            self.assertIn("image:figure-0001", json.loads((output / "manifest.json").read_text(
+                encoding="utf-8"))["changed_references"])
 
     def test_annotation_body_title_and_empty_lines_are_preserved_without_noise(self):
         with tempfile.TemporaryDirectory(dir=SCRATCH) as root:
