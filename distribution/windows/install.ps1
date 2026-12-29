@@ -6,6 +6,7 @@
     [switch]$Accept,
     [switch]$ConsoleSelection,
     [switch]$InstallDocumentIngest,
+    [switch]$InstallIngestDependencies,
     [switch]$FaultAfterUpdate,
     [string]$SelectApps,
     [string]$ProfileRoot = $env:USERPROFILE,
@@ -505,12 +506,12 @@ $ingestVersion = '0.1.0'
 $ingestUrl = "https://github.com/snn02/document-ingest/releases/download/v$ingestVersion/document-ingest-v$ingestVersion.zip"
 $ingestSha256 = '3992016be5a1c51c74a457340c2475663f4aecfd475e5cb6219d7fe03118dc22'
 
-function Read-IngestChoice {
+function Read-IngestChoice([string]$Question) {
     do {
-        $reply = Read-Host "Установить document-ingest v$ingestVersion с GitHub для разбора DOCX, PDF, FB2, EPUB и MOBI? [да/Нет]"
+        $reply = Read-Host "$Question [да/Нет]"
         if ([string]::IsNullOrWhiteSpace($reply) -or $reply.Trim() -match '^(n|no|н|нет)$') { return $false }
         if ($reply.Trim() -match '^(y|yes|д|да)$') { return $true }
-        Write-Host 'Введите Да или Нет. Enter пропускает установку навыка.'
+        Write-Host 'Введите Да или Нет. Enter означает Нет.'
     } while ($true)
 }
 
@@ -597,7 +598,7 @@ function Install-DocumentIngest([string]$Profile, [string]$Target, $Marker) {
             throw
         }
         Write-Output "document-ingest v${ingestVersion}: installed at $Target"
-        Write-Output "Python 3.12: $Target\scripts\setup-runtime.ps1"
+        if (-not $InstallIngestDependencies) { Write-Output "Python 3.12: $Target\scripts\setup-runtime.ps1" }
     }
     finally {
         Assert-SafeTarget $Profile $stage $false
@@ -696,7 +697,7 @@ try {
         -not (Test-Path -LiteralPath (Join-Path $root 'readme.md') -PathType Leaf) -or
         $launcher.Count -ne 1) { throw 'Package documentation or launcher is missing' }
     $expectedFiles = @(
-        'version.txt', 'install.ps1', 'installation-guide.md', 'readme.md', 'LICENSE', $launcher[0].Name,
+        'version.txt', 'install.ps1', 'ingest-dependencies.ps1', 'installation-guide.md', 'readme.md', 'LICENSE', $launcher[0].Name,
         'payload/AGENTS.md',
         'payload/memory/profile.md', 'payload/memory/company.md',
         'payload/memory/decisions.md',
@@ -777,13 +778,24 @@ try {
         }
     }
     $selected | ForEach-Object { Write-Output ("Connect {0} at {1}" -f $_.name, $_.rulesTarget) }
+    if ($InstallIngestDependencies -and -not $InstallDocumentIngest) {
+        throw 'Use -InstallIngestDependencies together with -InstallDocumentIngest.'
+    }
     if (-not $PSBoundParameters.ContainsKey('InstallDocumentIngest') -and -not ($Apply -and $Accept)) {
-        $InstallDocumentIngest = Read-IngestChoice
+        $InstallDocumentIngest = Read-IngestChoice "Установить document-ingest v$ingestVersion с GitHub для разбора DOCX, PDF, FB2, EPUB и MOBI?"
     }
     if ($InstallDocumentIngest) {
         $ingestTarget = Join-Path $profile '.agents\skills\document-ingest'
         Write-Output "Download: $ingestUrl"
         Write-Output "Install: $ingestTarget (backup before upgrade, preserve local edits)"
+        if (-not $PSBoundParameters.ContainsKey('InstallIngestDependencies') -and -not ($Apply -and $Accept)) {
+            $InstallIngestDependencies = Read-IngestChoice 'Установить зависимости навыка, включая Python 3.12, библиотеки и Tesseract с русским и английским языками?'
+        }
+        if ($InstallIngestDependencies) {
+            Write-Output 'Будут проверены Python 3.12 и Tesseract. Недостающие компоненты загрузятся с python.org, PyPI и GitHub.'
+            Write-Output 'Библиотеки устанавливаются в отдельное окружение. При необходимости Tesseract добавится в PATH пользователя.'
+            Write-Output 'Windows может запросить подтверждение. Установщик Tesseract 5.5.6 без цифровой подписи проверяется по SHA-256.'
+        }
     }
     $confirm = if ($Accept -and $Apply) { 'YES' } else { Read-Host 'Подтвердите изменения: введите YES (регистр не важен)' }
     if ([string]::IsNullOrWhiteSpace($confirm) -or $confirm.Trim() -ine 'YES') {
@@ -834,6 +846,17 @@ try {
         catch {
             Write-Output ("document-ingest: error - {0}" -f $_.Exception.Message)
             Write-Output 'Harness is installed. Retry the optional skill by running install.cmd again.'
+            exit 2
+        }
+    }
+    if ($InstallDocumentIngest -and $InstallIngestDependencies) {
+        try {
+            . (Join-Path $root 'ingest-dependencies.ps1')
+            Install-IngestDependencies $profile $ingestTarget
+        }
+        catch {
+            Write-Output ("document-ingest dependencies: error - {0}" -f $_.Exception.Message)
+            Write-Output 'Harness and skill are installed. Resolve the dependency error and retry install.cmd.'
             exit 2
         }
     }

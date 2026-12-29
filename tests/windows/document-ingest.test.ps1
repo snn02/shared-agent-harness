@@ -16,8 +16,10 @@ function Invoke-TestInstall([string]$Mode, [int]$Expected, [string]$Pattern) {
     $answers = @()
     switch ($Mode) {
         'decline' { $answers = @('', 'YES') }
-        'cancel' { $answers = @('yes', 'no') }
-        'accept' { $answers = @('yes', 'YES') }
+        'cancel' { $answers = @('yes', 'yes', 'no') }
+        'invalid' { $options += @('-Apply', '-Accept', '-InstallIngestDependencies') }
+        'accept' { $answers = @('yes', '', 'YES') }
+        'foreign' { $answers = @('yes', 'yes', 'YES') }
         'automatic' { $options += @('-Apply', '-Accept') }
         'online' { $options += @('-Apply', '-Accept', '-InstallDocumentIngest') }
         'badzip' {
@@ -25,12 +27,16 @@ function Invoke-TestInstall([string]$Mode, [int]$Expected, [string]$Pattern) {
             $options = @('-NoProfile', '-File', (Join-Path $scratch 'corrupt.ps1'))
         }
     }
-    $output = $answers | & $ps @options 2>&1
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $output = $answers | & $ps @options 2>&1 }
+    finally { $ErrorActionPreference = $prev }
     $code = $LASTEXITCODE
     $text = $output -join "`n"
     if ($code -ne $Expected -or $text -notmatch $Pattern) {
         throw "$Mode exit $code. Output: $text"
     }
+    if ($Mode -in 'accept','online','automatic','decline' -and $text -match 'document-ingest dependencies:') { throw 'Unexpected dependency setup' }
     if ($Mode -in 'decline','automatic' -and $text -match 'Download:') { throw 'Unexpected download' }
     if (@(Get-ChildItem -LiteralPath (Join-Path $profilePath '.agents') -Filter '.ingest-stage-*' -Force -ErrorAction SilentlyContinue).Count) {
         throw 'Staging folder left behind'
@@ -54,6 +60,7 @@ function Invoke-WebRequest {
 & "$PSScriptRoot\package\install.ps1" -ProfileRoot "$PSScriptRoot\test profile" -SelectApps Claude -Apply -Accept -InstallDocumentIngest
 exit $LASTEXITCODE
 '@)
+    Invoke-TestInstall invalid 1 'Use -InstallIngestDependencies'
     Invoke-TestInstall cancel 0 'Cancelled'
     if (Test-Path -LiteralPath "$profilePath\.agents") { throw 'Cancellation wrote files' }
     Invoke-TestInstall decline 0 'Claude: connected'
@@ -68,6 +75,8 @@ exit $LASTEXITCODE
             if (-not (Test-Path -LiteralPath "$skill\$file" -PathType Leaf)) { throw "Missing $file" }
         }
         Invoke-TestInstall online 0 'already installed'
+        Invoke-TestInstall foreign 2 'Dependency setup is only available for the current Windows user'
+        if (-not (Test-Path -LiteralPath "$skill\SKILL.md")) { throw 'Dependency failure removed skill' }
         Add-Content -LiteralPath "$skill\SKILL.md" -Value 'Local edit'
         $hash = (Get-FileHash -LiteralPath "$skill\SKILL.md").Hash
         Invoke-TestInstall online 2 'conflict'
