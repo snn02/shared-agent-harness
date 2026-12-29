@@ -600,17 +600,6 @@ try {
         'payload/rules/defaults.md',
         'payload/rules/lookup.md',
         'payload/skills/memory-maintenance/SKILL.md',
-        'payload/skills/document-ingest/SKILL.md',
-        'payload/skills/document-ingest/scripts/ingest_model.py',
-        'payload/skills/document-ingest/scripts/document_store.py',
-        'payload/skills/document-ingest/scripts/extract_docx.py',
-        'payload/skills/document-ingest/scripts/extract_fb2.py',
-        'payload/skills/document-ingest/scripts/extract_epub.py',
-        'payload/skills/document-ingest/scripts/extract_mobi.py',
-        'payload/skills/document-ingest/scripts/extract_pdf.py',
-        'payload/skills/document-ingest/scripts/ingest.py',
-        'payload/skills/document-ingest/scripts/requirements.txt',
-        'payload/skills/document-ingest/scripts/setup-runtime.ps1',
         'payload/skills/source-to-knowledge/SKILL.md',
         'payload/knowledge/README.md', 'payload/knowledge/index.md'
     ) | Sort-Object

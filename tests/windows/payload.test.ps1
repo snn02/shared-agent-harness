@@ -14,17 +14,6 @@ $expected = @(
     'rules/defaults.md',
     'rules/lookup.md',
     'skills/memory-maintenance/SKILL.md',
-    'skills/document-ingest/SKILL.md',
-    'skills/document-ingest/scripts/ingest_model.py',
-    'skills/document-ingest/scripts/document_store.py',
-    'skills/document-ingest/scripts/extract_docx.py',
-    'skills/document-ingest/scripts/extract_fb2.py',
-    'skills/document-ingest/scripts/extract_epub.py',
-    'skills/document-ingest/scripts/extract_mobi.py',
-    'skills/document-ingest/scripts/extract_pdf.py',
-    'skills/document-ingest/scripts/ingest.py',
-    'skills/document-ingest/scripts/requirements.txt',
-    'skills/document-ingest/scripts/setup-runtime.ps1',
     'skills/source-to-knowledge/SKILL.md',
     'knowledge/README.md',
     'knowledge/index.md'
@@ -60,7 +49,7 @@ if ($rules -notmatch [regex]::Escape('Пополнить общую базу и�
     throw 'AGENTS.md lacks the agreed source route'
 }
 $sourceSkill = Get-Content -LiteralPath (Join-Path $payload 'skills\source-to-knowledge\SKILL.md') -Raw -Encoding UTF8
-if ($sourceSkill -notmatch 'document-ingest') { throw 'Source skill lost its document-ingest route' }
+if ($sourceSkill -notmatch 'document-ingest' -or $sourceSkill -notmatch 'github.com/snn02/document-ingest') { throw 'Source skill lost its document-ingest route' }
 $defaults = Get-Content -LiteralPath (Join-Path $payload 'rules\defaults.md') -Raw -Encoding UTF8
 $lookup = Get-Content -LiteralPath (Join-Path $payload 'rules\lookup.md') -Raw -Encoding UTF8
 if ($defaults -notmatch 'В больших документах, каталогах и выводе инструментов сначала определи структуру' -or

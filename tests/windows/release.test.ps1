@@ -33,7 +33,7 @@ try {
     $manifest2 = Get-Content -LiteralPath (Join-Path $two 'manifest.json') -Raw -Encoding UTF8
     if ($manifest1 -cne $manifest2) { throw 'Manifest is not reproducible' }
     $manifest = $manifest1 | ConvertFrom-Json
-    if ($manifest.version -cne '0.9.0' -or $manifest.files.Count -ne 30) { throw 'Manifest version or file count is wrong' }
+    if ($manifest.version -cne '0.9.0' -or $manifest.files.Count -ne 19) { throw 'Manifest version or file count is wrong' }
     if (-not (Test-Path -LiteralPath (Join-Path $one 'agent-harness-windows-v0.9.0.sha256'))) { throw 'ZIP checksum is missing' }
 
     $extract = Join-Path $scratch 'unpacked archive'
@@ -47,7 +47,8 @@ try {
         throw 'Manifest does not protect the license'
     }
     $packageFiles = @(Get-ChildItem -LiteralPath $extract -File -Recurse)
-    if ($packageFiles.Count -ne 31) { throw 'ZIP contains unexpected file count' }
+    if (Test-Path -LiteralPath (Join-Path $extract 'payload\skills\document-ingest')) { throw 'Standalone skill in ZIP' }
+    if ($packageFiles.Count -ne 20) { throw 'ZIP contains unexpected file count' }
     if (-not (Test-Path -LiteralPath (Join-Path $extract 'readme.md')) -or
         (Test-Path -LiteralPath (Join-Path $extract 'payload\README.md'))) {
         throw 'Package documentation is in the wrong location'
