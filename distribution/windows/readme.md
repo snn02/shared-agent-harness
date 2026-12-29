@@ -67,7 +67,7 @@ Codex и OpenCode получают короткий `AGENTS.md` в своём к
 
 > Помоги разобрать этот источник и добавить его в мои фундаментальные знания. Покажи пробелы разбора, нейтральную выжимку и отдельно идеи, полезные для моей работы. Ничего не сохраняй до моего одобрения.
 
-Для разбора DOCX, PDF, FB2, EPUB и MOBI [установите document-ingest отдельно](https://github.com/snn02/document-ingest) в `%USERPROFILE%\.agents\skills\document-ingest`. Обновление harness оставляет прежнюю копию на месте. Для уже разобранного источника достаточно передать `source-to-knowledge` каталог с `manifest.json`.
+Для разбора DOCX, PDF, FB2, EPUB и MOBI ответьте `Да` на вопрос о [document-ingest v0.1.0](https://github.com/snn02/document-ingest/releases/tag/v0.1.0) при установке harness. После подтверждения установщик скачает ZIP с GitHub и проверит SHA-256. При отказе существующая копия останется на месте. Настройка Python описана в [инструкции](installation-guide.md). Для уже разобранного источника достаточно передать `source-to-knowledge` каталог с `manifest.json`.
 
 **Новая идея или проверенный вывод**
 

@@ -21,7 +21,7 @@ try {
     $out = Join-Path $scratch 'package'
     & (Join-Path $Root 'tools\build-windows-release.ps1') -OutputDirectory $out | Out-Null
     $extract = Join-Path $scratch 'unpacked'
-    Expand-Archive -LiteralPath (Join-Path $out 'agent-harness-windows-v0.9.0.zip') -DestinationPath $extract
+    Expand-Archive -LiteralPath (Join-Path $out 'agent-harness-windows-v0.10.0.zip') -DestinationPath $extract
     $installer = Join-Path $extract 'install.ps1'
     $bin = Join-Path $scratch 'bin'
     New-Item -ItemType Directory -Path $bin | Out-Null
@@ -42,7 +42,7 @@ try {
         throw 'Personal template does not explain where to register the library'
     }
     $state = Get-Content -LiteralPath $marker -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($state.schema -ne 1 -or $state.version -cne '0.9.0' -or -not $state.files.'AGENTS.md'.baseHash) {
+    if ($state.schema -ne 1 -or $state.version -cne '0.10.0' -or -not $state.files.'AGENTS.md'.baseHash) {
         throw 'Marker lacks the accepted base hash'
     }
     $before = (Get-FileHash -LiteralPath $rules -Algorithm SHA256).Hash
@@ -60,11 +60,11 @@ try {
 
     $answerProfile = Join-Path $scratch 'confirmation profile'
     New-Item -ItemType Directory -Path $answerProfile | Out-Null
-    $declined = 'No' | & $ps -NoProfile -File $installer -PackageRoot $extract -ProfileRoot $answerProfile -SelectApps Claude -Apply 2>&1
+    $declined = @('No', 'No') | & $ps -NoProfile -File $installer -PackageRoot $extract -ProfileRoot $answerProfile -SelectApps Claude -Apply 2>&1
     if (Test-Path -LiteralPath (Join-Path $answerProfile '.agents')) {
         throw "Negative answer wrote files: $($declined -join ' ')"
     }
-    $approved = 'Yes' | & $ps -NoProfile -File $installer -PackageRoot $extract -ProfileRoot $answerProfile -SelectApps Claude -Apply 2>&1
+    $approved = @('No', 'Yes') | & $ps -NoProfile -File $installer -PackageRoot $extract -ProfileRoot $answerProfile -SelectApps Claude -Apply 2>&1
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $answerProfile '.agents\.harness-install.json'))) {
         throw "Mixed-case Yes did not install: $($approved -join ' ')"
     }

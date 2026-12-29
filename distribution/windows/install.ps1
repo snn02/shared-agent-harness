@@ -5,6 +5,7 @@
     [switch]$Apply,
     [switch]$Accept,
     [switch]$ConsoleSelection,
+    [switch]$InstallDocumentIngest,
     [switch]$FaultAfterUpdate,
     [string]$SelectApps,
     [string]$ProfileRoot = $env:USERPROFILE,
@@ -499,6 +500,111 @@ function Save-ConnectionStatus([string]$Profile, $Results) {
     finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary } }
 }
 
+# Pin the release and its SHA-256 together. The skill stays outside the harness payload.
+$ingestVersion = '0.1.0'
+$ingestUrl = "https://github.com/snn02/document-ingest/releases/download/v$ingestVersion/document-ingest-v$ingestVersion.zip"
+$ingestSha256 = '3992016be5a1c51c74a457340c2475663f4aecfd475e5cb6219d7fe03118dc22'
+
+function Read-IngestChoice {
+    do {
+        $reply = Read-Host "Установить document-ingest v$ingestVersion с GitHub для разбора DOCX, PDF, FB2, EPUB и MOBI? [да/Нет]"
+        if ([string]::IsNullOrWhiteSpace($reply) -or $reply.Trim() -match '^(n|no|н|нет)$') { return $false }
+        if ($reply.Trim() -match '^(y|yes|д|да)$') { return $true }
+        Write-Host 'Введите Да или Нет. Enter пропускает установку навыка.'
+    } while ($true)
+}
+
+function Get-IngestAction([string]$Profile, [string]$Source, [string]$Target, $Marker) {
+    Assert-SafeTarget $Profile $Target $false
+    if (-not (Test-Path -LiteralPath $Target)) { return 'install' }
+    $same = $true
+    foreach ($file in Get-ChildItem -LiteralPath $Source -File -Recurse -Force) {
+        $relative = $file.FullName.Substring($Source.Length + 1)
+        $destination = Join-Path $Target $relative
+        Assert-SafeTarget $Profile $destination $true
+        if (-not (Test-Path -LiteralPath $destination)) { $same = $false; continue }
+        $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
+        if ($hash -eq (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash) { continue }
+        # Only replace an unchanged file from the former bundled skill.
+        $key = 'skills/document-ingest/' + $relative.Replace('\', '/')
+        if (-not $Marker -or $Marker.files.$key.baseHash -ne $hash) {
+            throw "conflict: $destination differs. Keep a copy and compare it manually."
+        }
+        $same = $false
+    }
+    if ($same) { return 'already' }
+    # Keep extra files in place. Python caches can stay with the backup.
+    foreach ($dir in @('', 'scripts')) {
+        $current = if ($dir) { Join-Path $Target $dir } else { $Target }
+        if (-not (Test-Path -LiteralPath $current)) { continue }
+        foreach ($item in Get-ChildItem -LiteralPath $current -Force) {
+            $relative = $item.FullName.Substring($Target.Length + 1)
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked skill path: $relative" }
+            if ($relative -eq 'scripts\__pycache__' -and $item.PSIsContainer) { continue }
+            if (-not (Test-Path -LiteralPath (Join-Path $Source $relative))) {
+                throw "conflict: extra file or directory in document-ingest: $relative"
+            }
+        }
+    }
+    return 'upgrade'
+}
+
+function Install-DocumentIngest([string]$Profile, [string]$Target, $Marker) {
+    $agents = Join-Path $Profile '.agents'
+    Assert-SafeTarget $Profile $Target $false
+    $id = [guid]::NewGuid().ToString('N')
+    $stage = Join-Path $agents ('.ingest-stage-' + $id)
+    Assert-SafeTarget $Profile $stage $false
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    try {
+        $zip = Join-Path $stage 'release.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri $ingestUrl -TimeoutSec 45 -OutFile $zip
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $ingestSha256) {
+            throw 'document-ingest ZIP SHA-256 mismatch'
+        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
+        $source = Join-Path $stage 'document-ingest'
+        foreach ($name in 'SKILL.md', 'scripts\ingest.py', 'scripts\setup-runtime.ps1', 'scripts\requirements.txt') {
+            if (-not (Test-Path -LiteralPath (Join-Path $source $name) -PathType Leaf)) {
+                throw "Invalid document-ingest release: missing $name"
+            }
+        }
+        $action = Get-IngestAction $Profile $source $Target $Marker
+        if ($action -eq 'already') {
+            Write-Output "document-ingest v${ingestVersion}: already installed"
+            return
+        }
+        $backup = $null
+        if ($action -eq 'upgrade') {
+            $parent = Join-Path $agents '.harness-backups'
+            Ensure-OrdinaryDirectory $Profile $parent
+            $backup = Join-Path $parent ('document-ingest-' + $id)
+            Assert-SafeTarget $Profile $backup $false
+            Assert-SafeTarget $Profile $Target $false
+            [IO.Directory]::Move($Target, $backup)
+            Write-Output "document-ingest backup: $backup"
+        }
+        try {
+            Assert-SafeTarget $Profile $Target $false
+            [IO.Directory]::Move($source, $Target)
+        }
+        catch {
+            if ($backup -and -not (Test-Path -LiteralPath $Target)) {
+                Assert-SafeTarget $Profile $Target $false
+                [IO.Directory]::Move($backup, $Target)
+            }
+            throw
+        }
+        Write-Output "document-ingest v${ingestVersion}: installed at $Target"
+        Write-Output "Python 3.12: $Target\scripts\setup-runtime.ps1"
+    }
+    finally {
+        Assert-SafeTarget $Profile $stage $false
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    }
+}
+
 function Read-ApplicationSelectionConsole($Applications) {
     Write-Host 'Найденные приложения:'
     for ($i = 0; $i -lt $Applications.Count; $i++) {
@@ -671,6 +777,14 @@ try {
         }
     }
     $selected | ForEach-Object { Write-Output ("Connect {0} at {1}" -f $_.name, $_.rulesTarget) }
+    if (-not $PSBoundParameters.ContainsKey('InstallDocumentIngest') -and -not ($Apply -and $Accept)) {
+        $InstallDocumentIngest = Read-IngestChoice
+    }
+    if ($InstallDocumentIngest) {
+        $ingestTarget = Join-Path $profile '.agents\skills\document-ingest'
+        Write-Output "Download: $ingestUrl"
+        Write-Output "Install: $ingestTarget (backup before upgrade, preserve local edits)"
+    }
     $confirm = if ($Accept -and $Apply) { 'YES' } else { Read-Host 'Подтвердите изменения: введите YES (регистр не важен)' }
     if ([string]::IsNullOrWhiteSpace($confirm) -or $confirm.Trim() -ine 'YES') {
         Write-Output 'Cancelled. No files were written.'
@@ -715,6 +829,14 @@ try {
     }
     Write-Output 'Static file checks are complete; application loading still needs a new-session check.'
     if ($connected -eq 0) { exit 1 }
+    if ($InstallDocumentIngest) {
+        try { Install-DocumentIngest $profile $ingestTarget $oldMarker }
+        catch {
+            Write-Output ("document-ingest: error - {0}" -f $_.Exception.Message)
+            Write-Output 'Harness is installed. Retry the optional skill by running install.cmd again.'
+            exit 2
+        }
+    }
     if ($fileConflicts.Count -gt 0 -or @($results | Where-Object { $_.status -eq 'error' }).Count -gt 0) { exit 2 }
     exit 0
 }
